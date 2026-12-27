@@ -1,0 +1,110 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dawnmark</title>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;700&display=swap" rel="stylesheet">
+<style>
+#msg{position:sticky;top:0;background:var(--bg)}
+[hidden]{display:none!important}
+:root{--bg:#17181b;--card:#212327;--ink:#f3f2ef;--mute:#a4a5aa;--hot:#ff9f45;color-scheme:dark}
+.light{--bg:#f6f6f4;--card:#fff;--ink:#1b1c1f;--mute:#62636a;--hot:#b85a00;color-scheme:light}
+body{margin:0 auto;max-width:860px;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.6 Sora,system-ui,sans-serif}
+section{background:var(--card);border-radius:14px;padding:18px;margin:14px 0}
+input,textarea,button{font:inherit;color:inherit;background:var(--bg);border:1px solid #8885;border-radius:8px;padding:8px;max-width:100%;box-sizing:border-box}
+textarea{width:100%}button{cursor:pointer}.go{background:var(--hot);color:var(--bg);font-weight:700}
+label{display:inline-block;margin:4px 12px 4px 0}h1{font-size:2.2rem;line-height:1.2}
+.row{display:flex;gap:12px;flex-wrap:wrap}.row>*{flex:1;min-width:130px}img{width:100%;border-radius:8px}
+progress{width:100%;accent-color:var(--hot)}b.n{font-size:2rem;color:var(--hot);display:block}small{color:var(--mute)}
+</style>
+<header class="row"><strong>Dawnmark</strong><span style="text-align:right"><button id="reset" hidden>Reset everything</button> <button id="theme">Light or dark</button> <button id="out" hidden>Sign out</button></span></header>
+<p id="msg" role="status"></p>
+<main id="auth" hidden><h1>Start with 30 days. Keep going for life.</h1><section><input id="email" type="email" placeholder="Email"> <input id="pw" type="password" placeholder="Password (8+ characters)"> <button class="go" id="in">Sign in</button> <button id="up">Create account</button></section></main>
+<main id="app" hidden>
+<section><div id="stats" class="row"></div><div id="miles"></div></section>
+<section><h2>Check in</h2><label>Date <input type="date" id="date"></label><div id="fields"></div><p><small id="week"></small></p><textarea id="journal" placeholder="How did today go? What can you improve tomorrow?"></textarea><p><label>Photo <input type="file" id="file" accept="image/*"></label><img id="preview" hidden style="max-width:220px"></p><button class="go" id="save">Save day</button> <button id="clear">Delete this day</button></section>
+<section><h2>My saved days</h2><p><button id="prev">Previous</button> <strong id="mon"></strong> <button id="next">Next</button></p><div id="cal" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center"></div><p id="detail" style="white-space:pre-wrap"></p></section>
+<section><h2>Photos</h2><p><small>Pick two dates to compare.</small></p><div class="row"><select id="a"></select><select id="b"></select></div><div class="row"><figure><img id="ia" alt="First selected photo"></figure><figure><img id="ib" alt="Second selected photo"></figure></div><button id="del">Delete photo for check-in date</button></section>
+<section><h2>Coach</h2><textarea id="q" placeholder="How much protein is in injera and shiro?"></textarea><label><input type="checkbox" id="share"> Share my profile with the AI</label> <button class="go" id="ask">Ask</button><p id="ans" style="white-space:pre-wrap"></p><small>AI nutrition figures are estimates, not medical advice.</small></section>
+<section><h2>Profile</h2><div id="prof"></div><button id="savep">Save profile</button> <button id="export">Export my data</button></section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script>
+const URL_="",KEY="";  // paste your Supabase project URL and anon key
+const $=id=>document.getElementById(id), say=t=>$("msg").textContent=t;
+let db,uid,profile={},days={},photos=[];
+const F=[["gym","Went to the gym","c"],["muscles","Muscles trained","text"],["gymMin","Workout minutes","number"],["exercises","Exercises and notes","text"],["walk","Did my walk","c"],["walkMin","Walk minutes","number"],["km","Distance (km)","number"],["steps","Steps","number"],["food","Followed nutrition plan","c"],["water","Drank enough water","c"],["sleep","Slept enough","c"],["read","Read","c"],["weight","Weight (kg)","number"],["waist","Waist (cm)","number"],["chest","Chest (cm)","number"],["hips","Hips (cm)","number"],["arm","Arm (cm)","number"],["thigh","Thigh (cm)","number"]];
+const P=[["username","Username"],["age","Age"],["height","Height (cm)"],["target","Target weight (kg)"],["goal","Fitness goal"],["gymDays","Gym days (0=Sun … 6=Sat)","1,2,3,4,5,6"],["tz","Time zone",Intl.DateTimeFormat().resolvedOptions().timeZone]];
+const inputs=(list,el)=>el.innerHTML=list.map(([k,l,t])=>`<label>${l} <input id="f_${k}" type="${t==="c"?"checkbox":t==="number"?"number":"text"}"></label>`).join("");
+inputs(F,$("fields"));inputs(P.map(p=>[p[0],p[1]]),$("prof"));
+const today=()=>new Intl.DateTimeFormat("en-CA",{timeZone:profile.tz||undefined}).format(new Date());
+const D=s=>new Date(s+"T00:00:00Z"), iso=d=>d.toISOString().slice(0,10);
+const gymDay=s=>D(s).getUTCDay()!==0&&(profile.gymDays||"1,2,3,4,5,6").split(",").map(Number).includes(D(s).getUTCDay());
+const has=s=>photos.includes(s);
+const score=s=>{const d=days[s]||{},off=sun(s),K=["gym","muscles","gymMin","exercises","walk","walkMin","km","steps","food","water","sleep","read"].slice(off?4:0);
+ const p=K.filter(k=>d[k]).length*5+(!off&&has(s)?40:0);return off?Math.round(p/40*100):p};
+const end=()=>{const l=Object.keys(days).sort().at(-1),t=today();return l>t?l:t};
+function streak(ok,skip=()=>false,g=1){let gap=0,run=0,best=0,total=0,missed=0,t=end();
+ for(let d=D(profile.start||t);iso(d)<=t;d.setUTCDate(d.getUTCDate()+1)){const s=iso(d);
+  if(ok(s)){gap=0;run++;total++;best=Math.max(best,run)}else if(!skip(s)&&s!==t){if(++gap>=g)run=0;missed++}}
+ return{run,best,total,missed}}
+function render(){
+ const all=[["Gym",streak(s=>days[s]?.gym,s=>!gymDay(s))],["Walk",streak(s=>days[s]?.walk)],["Photo",streak(has,sun)],["Overall",streak(s=>score(s)>=50,undefined,2)]];
+ const avg=n=>{let sum=0,c=0;for(let i=0;i<n;i++){const d=D(end());d.setUTCDate(d.getUTCDate()-i);if(iso(d)>=profile.start){sum+=score(iso(d));c++}}return Math.round(sum/(c||1))};
+ $("stats").innerHTML=`<div><b class="n">${score(end())}%</b>score for ${end()}<br><small>7-day ${avg(7)}, 30-day ${avg(30)}</small></div>`+all.map(([n,x])=>`<div><b class="n">${n==="Overall"?(x.run&&score(Object.keys(days).sort().at(-1))>=50?"🔥":"🧊"):""}${x.run}</b>${n} streak<br><small>best ${x.best}, done ${x.total}, missed ${x.missed}</small></div>`).join("");
+ const start=D(profile.start),now=D(today());let prev=start,open=true;
+ $("miles").innerHTML=[["30 days",0,30],["6 months",6],["1 year",12],["2 years",24]].map(([n,m,dd])=>{const end=new Date(start);if(dd)end.setUTCDate(end.getUTCDate()+dd);else end.setUTCMonth(end.getUTCMonth()+m);
+  const pct=Math.max(0,Math.min(100,(now-prev)/(end-prev)*100)),left=Math.ceil((end-now)/864e5);const h=`<div>${n}: ${left<=0?"reached":open?left+" days left, "+Math.floor(pct)+"%":"locked"}<progress max="100" value="${pct}"></progress></div>`;open=left<=0;prev=end;return h}).join("")+(open?"<div>Lifetime transformation is active.</div>":"");
+}
+const M=["weight","waist","chest","hips","arm","thigh"];
+async function savePhoto(s,u){const b=await (await fetch(u)).blob();const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=s+"."+(b.type.split("/")[1]||"jpg").replace("jpeg","jpg");a.click()}
+let page=0;
+const sun=s=>D(s).getUTCDay()===0;
+async function calendar(sel){const at=i=>{const d=D(profile.start);d.setUTCDate(d.getUTCDate()+i);return d},fmt=(d,o)=>d.toLocaleDateString("en-US",{...o,timeZone:"UTC"}),short=d=>fmt(d,{month:"short",day:"numeric"});
+ $("mon").textContent=short(at(page*35))+" to "+short(at(page*35+34));
+ const g=$("cal");g.innerHTML=[0,1,2,3,4,5,6].map(i=>`<small>${fmt(at(i),{weekday:"short"})}</small>`).join("");
+ for(let i=page*35;i<page*35+35;i++){const s=iso(at(i)),b=document.createElement("button");b.textContent=short(at(i))+"\nDay "+(i+1)+(days[s]?" ✓":"")+(has(s)?" 📷":"");b.style.cssText="white-space:pre-line;font-size:12px;padding:4px 0";if(days[s])b.className="go";if(days[s]||s<today()){const hot=score(s)>=50;b.textContent=hot?"🔥":"🧊";b.className="";b.style.cssText="font-size:30px;padding:4px 0;background:"+(hot?"#ff9f45":"#9fd8ff")}b.setAttribute("aria-label",s);
+  b.onclick=async()=>{$("date").value=s;fill();await calendar(s);(days[s]?$("detail"):$("date").closest("section")).scrollIntoView({behavior:"smooth"})};g.append(b)}
+ if(!sel)return;const d=days[sel],box=$("detail");
+ box.textContent=d?[sel,...F.filter(f=>d[f[0]]).map(([k,l,t])=>t==="c"?l+": yes":l+": "+d[k]),d.journal?"Journal: "+d.journal:""].join("\n"):sel+": nothing saved yet.";
+ const u=has(sel)&&await url(sel);if(u){const i=new Image();i.src=u;i.alt="Photo from "+sel;i.style.maxWidth="260px";const k=document.createElement("button");k.textContent="Save photo";k.onclick=()=>savePhoto(sel,u);box.append(document.createElement("br"),i,document.createElement("br"),k)}}
+const move=n=>{page=Math.max(0,page+n);calendar()};
+$("prev").onclick=()=>move(-1);$("next").onclick=()=>move(1);
+function weekly(){const s=$("date").value,off=sun(s),later=false;$("save").disabled=later;$("save").textContent=later?"You can save this on "+s:"Save day";
+ M.forEach(k=>$("f_"+k).parentElement.hidden=!off);
+ ["gym","muscles","gymMin","exercises"].forEach(k=>$("f_"+k).parentElement.hidden=off);$("file").parentElement.hidden=off;
+ $("week").textContent=off?"Sunday: rest day. No gym or photo. Add your weekly measurements.":""}
+function fill(){weekly();const d=days[$("date").value]||{};F.forEach(([k,,t])=>{const e=$("f_"+k);t==="c"?e.checked=!!d[k]:e.value=d[k]??""});$("journal").value=d.journal||"";$("file").value="";$("preview").hidden=true}
+const url=async s=>s?(await db.storage.from("photos").createSignedUrl(uid+"/"+s,3600)).data?.signedUrl||"":"";
+const compare=async()=>{for(const k of["a","b"]){const u=await url($(k).value);$("i"+k).src=u;$("i"+k).hidden=!u}};
+function gallery(){photos.sort();const o='<option value="">Pick a date</option>'+photos.map(p=>`<option>${p}</option>`).join("");$("a").innerHTML=$("b").innerHTML=o;compare()}
+const check=r=>{if(r.error){say(r.error.message);throw r.error}return r.data};
+async function load(){
+ const p=check(await db.from("profiles").select("data").maybeSingle());profile=p?.data||{};
+ if(!profile.start){profile.tz=P[6][2];profile.gymDays=P[5][2];profile.start=today()>"2026-12-28"?today():"2026-12-28";check(await db.from("profiles").upsert({user_id:uid,data:profile}))}
+ days={};for(let i=0;;i+=1000){const r=check(await db.from("days").select("date,data").order("date").range(i,i+999));r.forEach(x=>days[x.date]={...x.data,date:x.date});if(r.length<1000)break}
+ photos=[];for(let i=0;;i+=1000){const r=check(await db.storage.from("photos").list(uid,{limit:1000,offset:i}));photos.push(...r.map(x=>x.name));if(r.length<1000)break}
+ P.forEach(([k])=>$("f_"+k).value=profile[k]||"");$("date").max=today();$("date").value=today()<profile.start?profile.start:today();fill();gallery();render();calendar()}
+if(!URL_||!KEY)say("Setup needed: add your Supabase URL and anon key in index.html. See README.md.");
+else{db=supabase.createClient(URL_,KEY);
+ db.auth.onAuthStateChange((_,s)=>{const id=s?.user.id;$("auth").hidden=!!id;$("app").hidden=$("out").hidden=$("reset").hidden=!id;if(id!==uid){if(uid&&!id)location.reload();uid=id;if(id)setTimeout(load)}})}
+const creds=()=>({email:$("email").value,password:$("pw").value});
+$("in").onclick=async()=>{check(await db.auth.signInWithPassword(creds()));say("")};
+$("up").onclick=async()=>{const r=check(await db.auth.signUp(creds()));say(r.session?"":"Check your email to confirm your account.")};
+$("out").onclick=()=>db.auth.signOut();
+$("theme").onclick=()=>document.documentElement.classList.toggle("light");
+$("date").onchange=fill;$("a").onchange=$("b").onchange=compare;
+$("file").onchange=()=>{const f=$("file").files[0];if(f){$("preview").src=URL.createObjectURL(f);$("preview").hidden=false}};
+$("save").onclick=async()=>{const s=$("date").value;if(!s)return say("Choose today or an earlier date.");
+ if(s<profile.start)return say("Your program starts on "+profile.start+".");
+ const d={journal:$("journal").value};F.forEach(([k,,t])=>{const e=$("f_"+k);d[k]=t==="c"?e.checked:e.value});
+ say("Saving…");check(await db.from("days").upsert({user_id:uid,date:s,data:d}));
+ const f=$("file").files[0];if(f)check(await db.storage.from("photos").upload(uid+"/"+s,f,{upsert:true,contentType:f.type}));
+ 
+ await load();page=Math.floor((D(s)-D(profile.start))/30240e5);calendar(s);say("Saved "+s+". Score "+score(s)+"%"+(score(s)>=50?". This day counts 🔥":". Reach 50% to count this day."))};
+$("del").onclick=async()=>{const s=$("date").value;if(!has(s))return say("No photo on "+s+".");if(!confirm("Delete the photo for "+s+"?"))return;check(await db.storage.from("photos").remove([uid+"/"+s]));await load();say("Photo deleted.")};
+const sure=(id,label,fn)=>{let t;$(id).onclick=async()=>{if(!t){$(id).textContent="Press again to confirm";t=setTimeout(()=>{t=0;$(id).textContent=label},4000);return}clearTimeout(t);t=0;$(id).textContent=label;await fn()}};
+const wipe=async(q,names,msg)=>{check(await q);if(names.length)check(await db.storage.from("photos").remove(names.map(n=>uid+"/"+n)));await load();$("detail").textContent="";say(msg)};
+sure("clear","Delete this day",()=>{const s=$("date").value;return wipe(db.from("days").delete().eq("date",s),has(s)?[s]:[],"Deleted "+s+".")});
+sure("reset","Reset everything",()=>wipe(db.from("days").delete().eq("user_id",uid),[...photos],"Everything was reset."));
+$("savep").onclick=async()=>{P.forEach(([k])=>profile[k]=$("f_"+k).value.trim());try{today()}catch{return say("That time zone isn’t valid. Try Africa/Addis_Ababa.")}check(await db.from("profiles").upsert({user_id:uid,data:profile}));render();say("Profile saved.")};
+$("ask").onclick=async()=>{$("ans").textContent="Thinking…";const {data,error}=await db.functions.invoke("coach",{body:{question:$("q").value,share:$("share").checked}});
+ $("ans").textContent=error?(await error.context?.json?.().catch(()=>0))?.error||"Coach is unavailable. Check that the function is deployed.":data.answer};
+$("export").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify({profile,days,photos})],{type:"application/json"}));a.download="dawnmark-data.json";a.click()};
+</script></html>
