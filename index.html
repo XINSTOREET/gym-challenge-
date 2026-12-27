@@ -14,7 +14,7 @@ label{display:inline-block;margin:4px 12px 4px 0}h1{font-size:2.2rem;line-height
 progress{width:100%;accent-color:var(--hot)}b.n{font-size:2rem;color:var(--hot);display:block}small{color:var(--mute)}
 </style>
 <header class="row"><strong>Dawnmark</strong><span style="text-align:right"><button id="reset" hidden>Reset everything</button> <button id="theme">Light or dark</button> <button id="out" hidden>Sign out</button></span></header>
-<p id="msg" role="status"></p>
+<p><strong>Your entries are saved in this browser on this device only.</strong></p><p id="msg" role="status"></p>
 <main id="auth" hidden><h1>Start with 30 days. Keep going for life.</h1><section><input id="email" type="email" placeholder="Email"> <input id="pw" type="password" placeholder="Password (8+ characters)"> <button class="go" id="in">Sign in</button> <button id="up">Create account</button></section></main>
 <main id="app" hidden>
 <section><div id="stats" class="row"></div><div id="miles"></div></section>
@@ -24,9 +24,23 @@ progress{width:100%;accent-color:var(--hot)}b.n{font-size:2rem;color:var(--hot);
 <section><h2>Coach</h2><textarea id="q" placeholder="How much protein is in injera and shiro?"></textarea><label><input type="checkbox" id="share"> Share my profile with the AI</label> <button class="go" id="ask">Ask</button><p id="ans" style="white-space:pre-wrap"></p><small>AI nutrition figures are estimates, not medical advice.</small></section>
 <section><h2>Profile</h2><div id="prof"></div><button id="savep">Save profile</button> <button id="export">Export my data</button></section>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 <script>
-const URL_="",KEY="";  // paste your Supabase project URL and anon key
+let mem={p:null,d:{},f:{}};
+const idb=new Promise(r=>{try{const q=indexedDB.open("dawnmark",1);q.onupgradeneeded=()=>q.result.createObjectStore("s");q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)}catch{r(null)}});
+const io=async(mode,fn)=>{const d=await idb;if(!d)throw Error("no storage");return new Promise((r,j)=>{const t=d.transaction("s",mode),q=fn(t.objectStore("s"));t.oncomplete=()=>r(q.result);t.onerror=t.onabort=()=>j(t.error)})};
+const keep=()=>io("readwrite",o=>o.put(mem,"all")).then(()=>({}),()=>({error:{message:"Could not save on this device."}}));
+const ok=data=>Promise.resolve({data});
+window.supabase={createClient:()=>({
+auth:{onAuthStateChange:async f=>{try{mem=await io("readonly",o=>o.get("all"))||mem}catch{}if(mem.p&&!Object.keys(mem.d).length)delete mem.p.start;setTimeout(()=>f("IN",{user:{id:"me"}}))},signOut:()=>say("There is no sign-in in this version.")},
+from:t=>({delete:()=>({eq:(c,v)=>{if(c==="date")delete mem.d[v];else mem.d={};return keep()}}),select:()=>({maybeSingle:()=>ok({data:mem.p}),order:()=>({range:()=>ok(Object.entries(mem.d).map(([date,data])=>({date,data})))})}),upsert:r=>{t==="days"?mem.d[r.date]=r.data:mem.p=r.data;return keep()}}),
+storage:{from:()=>({list:()=>ok(Object.keys(mem.f).map(name=>({name}))),upload:(p,f)=>{mem.f[p.split("/")[1]]=f;return keep()},createSignedUrl:p=>{const b=mem.f[p.split("/")[1]];return ok({signedUrl:b&&URL.createObjectURL(b)})},remove:a=>{a.forEach(p=>delete mem.f[p.split("/")[1]]);return keep()}})},
+functions:{invoke:async(_,{body})=>{try{const ai=await window.claude?.use("sample");if(!ai)return{data:{answer:"The coach needs the Supabase setup to work on your own website. See README.md."}};
+const r=await ai("You are a fitness and nutrition coach who knows Ethiopian and international foods. Use plain language, label nutrition figures as estimates with the portion assumed, search the web for current facts, avoid extreme diets and refer medical concerns to a professional."+(body.share?" My profile: "+JSON.stringify(mem.p):"")+"\nQuestion: "+body.question,{webSearch:true,cache:false});
+return{data:{answer:r.text+(r.sources?.length?"\n\nSources:\n"+r.sources.map(x=>x.url).join("\n"):"")}}}catch(e){return{data:{answer:"The coach could not answer ("+(e.code||"error")+"). Try again."}}}}}})};
+window.confirm=()=>true;
+</script>
+<script>
+const URL_="demo",KEY="demo";  // paste your Supabase project URL and anon key
 const $=id=>document.getElementById(id), say=t=>$("msg").textContent=t;
 let db,uid,profile={},days={},photos=[];
 const F=[["gym","Went to the gym","c"],["muscles","Muscles trained","text"],["gymMin","Workout minutes","number"],["exercises","Exercises and notes","text"],["walk","Did my walk","c"],["walkMin","Walk minutes","number"],["km","Distance (km)","number"],["steps","Steps","number"],["food","Followed nutrition plan","c"],["water","Drank enough water","c"],["sleep","Slept enough","c"],["read","Read","c"],["weight","Weight (kg)","number"],["waist","Waist (cm)","number"],["chest","Chest (cm)","number"],["hips","Hips (cm)","number"],["arm","Arm (cm)","number"],["thigh","Thigh (cm)","number"]];
@@ -53,13 +67,13 @@ function render(){
   const pct=Math.max(0,Math.min(100,(now-prev)/(end-prev)*100)),left=Math.ceil((end-now)/864e5);const h=`<div>${n}: ${left<=0?"reached":open?left+" days left, "+Math.floor(pct)+"%":"locked"}<progress max="100" value="${pct}"></progress></div>`;open=left<=0;prev=end;return h}).join("")+(open?"<div>Lifetime transformation is active.</div>":"");
 }
 const M=["weight","waist","chest","hips","arm","thigh"];
-async function savePhoto(s,u){const b=await (await fetch(u)).blob();const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=s+"."+(b.type.split("/")[1]||"jpg").replace("jpeg","jpg");a.click()}
+async function savePhoto(s,u){const b=mem.f[s];try{const d=await window.claude?.use("downloads");if(!d){const a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=s+".jpg";a.click();return}await d.save({filename:s+"."+(b.type.split("/")[1]||"jpg").replace("jpeg","jpg"),data:b});say("Photo saved.")}catch{say("The photo was not saved.")}}
 let page=0;
 const sun=s=>D(s).getUTCDay()===0;
 async function calendar(sel){const at=i=>{const d=D(profile.start);d.setUTCDate(d.getUTCDate()+i);return d},fmt=(d,o)=>d.toLocaleDateString("en-US",{...o,timeZone:"UTC"}),short=d=>fmt(d,{month:"short",day:"numeric"});
  $("mon").textContent=short(at(page*35))+" to "+short(at(page*35+34));
  const g=$("cal");g.innerHTML=[0,1,2,3,4,5,6].map(i=>`<small>${fmt(at(i),{weekday:"short"})}</small>`).join("");
- for(let i=page*35;i<page*35+35;i++){const s=iso(at(i)),b=document.createElement("button");b.textContent=short(at(i))+"\nDay "+(i+1)+(days[s]?" ✓":"")+(has(s)?" 📷":"");b.style.cssText="white-space:pre-line;font-size:12px;padding:4px 0";if(days[s])b.className="go";if(days[s]||s<today()){const hot=score(s)>=50;b.textContent=hot?"🔥":"🧊";b.className="";b.style.cssText="font-size:30px;padding:4px 0;background:"+(hot?"#ff9f45":"#9fd8ff")}b.setAttribute("aria-label",s);
+ for(let i=page*35;i<page*35+35;i++){const s=iso(at(i)),b=document.createElement("button");b.textContent=short(at(i))+"\nDay "+(i+1)+(days[s]?" ✓":"")+(has(s)?" 📷":"");b.style.cssText="white-space:pre-line;font-size:12px;padding:4px 0";if(days[s])b.className="go";if(days[s]||s<today()){const hot=score(s)>=50;b.textContent=hot?"🔥":"🧊";b.className="";b.style.cssText="font-size:30px;padding:4px 0;background:"+(hot?"#ff9f45":"#9fd8ff")}b.disabled=false;
   b.onclick=async()=>{$("date").value=s;fill();await calendar(s);(days[s]?$("detail"):$("date").closest("section")).scrollIntoView({behavior:"smooth"})};g.append(b)}
  if(!sel)return;const d=days[sel],box=$("detail");
  box.textContent=d?[sel,...F.filter(f=>d[f[0]]).map(([k,l,t])=>t==="c"?l+": yes":l+": "+d[k]),d.journal?"Journal: "+d.journal:""].join("\n"):sel+": nothing saved yet.";
@@ -77,7 +91,8 @@ function gallery(){photos.sort();const o='<option value="">Pick a date</option>'
 const check=r=>{if(r.error){say(r.error.message);throw r.error}return r.data};
 async function load(){
  const p=check(await db.from("profiles").select("data").maybeSingle());profile=p?.data||{};
- if(!profile.start){profile.tz=P[6][2];profile.gymDays=P[5][2];profile.start=today()>"2026-12-28"?today():"2026-12-28";check(await db.from("profiles").upsert({user_id:uid,data:profile}))}
+ if(!profile.start){profile.tz=P[6][2];profile.gymDays=P[5][2];profile.start=today();check(await db.from("profiles").upsert({user_id:uid,data:profile}))}
+ profile.start="2026-12-28";if(today()<profile.start)say("Your program starts Monday, December 28.");
  days={};for(let i=0;;i+=1000){const r=check(await db.from("days").select("date,data").order("date").range(i,i+999));r.forEach(x=>days[x.date]={...x.data,date:x.date});if(r.length<1000)break}
  photos=[];for(let i=0;;i+=1000){const r=check(await db.storage.from("photos").list(uid,{limit:1000,offset:i}));photos.push(...r.map(x=>x.name));if(r.length<1000)break}
  P.forEach(([k])=>$("f_"+k).value=profile[k]||"");$("date").max=today();$("date").value=today()<profile.start?profile.start:today();fill();gallery();render();calendar()}
@@ -92,7 +107,7 @@ $("theme").onclick=()=>document.documentElement.classList.toggle("light");
 $("date").onchange=fill;$("a").onchange=$("b").onchange=compare;
 $("file").onchange=()=>{const f=$("file").files[0];if(f){$("preview").src=URL.createObjectURL(f);$("preview").hidden=false}};
 $("save").onclick=async()=>{const s=$("date").value;if(!s)return say("Choose today or an earlier date.");
- if(s<profile.start)return say("Your program starts on "+profile.start+".");
+ if(s<profile.start)return say("Your program starts Monday, December 28.");
  const d={journal:$("journal").value};F.forEach(([k,,t])=>{const e=$("f_"+k);d[k]=t==="c"?e.checked:e.value});
  say("Saving…");check(await db.from("days").upsert({user_id:uid,date:s,data:d}));
  const f=$("file").files[0];if(f)check(await db.storage.from("photos").upload(uid+"/"+s,f,{upsert:true,contentType:f.type}));
